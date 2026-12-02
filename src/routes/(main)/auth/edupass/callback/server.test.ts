@@ -639,7 +639,7 @@ describe('GET /auth/edupass/callback', () => {
             edupassId: EDUPASS_ID,
             edupassEmail: 'icon@example.com',
           },
-          'Rejected sign-in because the ICON email matches more than one Glow account',
+          'Failed to sign in because the ICON email matches more than one Glow account',
         );
       });
     });

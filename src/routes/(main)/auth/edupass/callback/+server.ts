@@ -273,7 +273,7 @@ export const GET: RequestHandler = async (event) => {
             edupassId: claims['id'],
             edupassEmail: claims['iconEmail'],
           },
-          'Rejected sign-in because the ICON email matches more than one Glow account',
+          'Failed to sign in because the ICON email matches more than one Glow account',
         );
         return redirect(302, '/login?error=oauth2_callback_failed');
       }
