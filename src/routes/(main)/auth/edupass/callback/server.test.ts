@@ -432,7 +432,7 @@ describe('GET /auth/edupass/callback', () => {
     });
   });
 
-  describe('linking a unlinked account with the ICON email', () => {
+  describe('linking an unlinked account with the ICON email', () => {
     test('signs the learner in to the unlinked account', async () => {
       mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
       const session = buildSession();
