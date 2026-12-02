@@ -248,7 +248,8 @@ export const GET: RequestHandler = async (event) => {
         where: {
           edupassId: null,
           email: {
-            equals: claims['iconEmail'],
+            // `mode: 'insensitive'` compiles to ILIKE, so escape its wildcards.
+            equals: claims['iconEmail'].replace(/[\\%_]/g, '\\$&'),
             mode: 'insensitive',
           },
         },

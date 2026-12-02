@@ -493,6 +493,21 @@ describe('GET /auth/edupass/callback', () => {
       });
     });
 
+    test('escapes the ICON email so ILIKE matches it exactly', async () => {
+      serveIdToken({ claims: { iconEmail: 'jo\\hn_tan%@example.com' } });
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockFindMany.mock.lastCall?.[0].where).toEqual({
+        edupassId: null,
+        email: { equals: 'jo\\\\hn\\_tan\\%@example.com', mode: 'insensitive' },
+      });
+    });
+
     test('logs the link with the user ID, Edupass ID and ICON email', async () => {
       mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
       const session = buildSession();
