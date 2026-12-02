@@ -10,7 +10,14 @@ import {
   getEdupassRequestOptions,
 } from '$lib/server/auth/edupass.js';
 import { learnerAuth } from '$lib/server/auth/index.js';
-import { db, type UserGetPayload, type UserUpsertArgs } from '$lib/server/db.js';
+import {
+  db,
+  type UserFindManyArgs,
+  type UserFindUniqueArgs,
+  type UserGetPayload,
+  type UserUpdateArgs,
+  type UserUpsertArgs,
+} from '$lib/server/db.js';
 import { decodeRoutePathname } from '$lib/server/request-path.js';
 import { resolveReturnTo } from '$lib/server/return-to.js';
 
@@ -18,8 +25,8 @@ import type { RequestHandler } from './$types';
 
 /**
  * Completes Edupass sign-in. Checks the state, redeems the code for a validated ID token, allows only
- * staff, temp, intern, and vendor identity types, creates or updates the learner by Edupass ID with
- * the name and email from the token, and starts the learner session. Every failure redirects to the login page with an error code.
+ * staff, temp, intern, and vendor identity types, links or saves the learner, and starts the learner
+ * session. Every failure redirects to the login page with an error code.
  *
  * @throws Redirect to the `return_to` page on success, or to the login page with an error code.
  */
@@ -213,14 +220,97 @@ export const GET: RequestHandler = async (event) => {
     },
   } satisfies UserUpsertArgs;
 
+  let user: UserGetPayload<typeof userArgs> | null = null;
+
+  if (typeof claims['iconEmail'] === 'string' && claims['iconEmail'] !== '') {
+    const existingUserArgs = {
+      select: {
+        id: true,
+      },
+      where: {
+        edupassId: claims['id'],
+      },
+    } satisfies UserFindUniqueArgs;
+
+    let existingUser: UserGetPayload<typeof existingUserArgs> | null;
+    try {
+      existingUser = await db.user.findUnique(existingUserArgs);
+    } catch (err) {
+      logger.error({ err, edupassId: claims['id'] }, 'Failed to find the user by Edupass ID');
+      return redirect(302, '/login?error=oauth2_callback_failed');
+    }
+
+    if (existingUser === null) {
+      const unlinkedUsersArgs = {
+        select: {
+          id: true,
+        },
+        where: {
+          edupassId: null,
+          email: {
+            equals: claims['iconEmail'],
+            mode: 'insensitive',
+          },
+        },
+        take: 2,
+      } satisfies UserFindManyArgs;
+
+      let unlinkedUsers: UserGetPayload<typeof unlinkedUsersArgs>[];
+      try {
+        unlinkedUsers = await db.user.findMany(unlinkedUsersArgs);
+      } catch (err) {
+        logger.error(
+          { err, edupassId: claims['id'] },
+          'Failed to find unlinked users by ICON email',
+        );
+        return redirect(302, '/login?error=oauth2_callback_failed');
+      }
+
+      if (unlinkedUsers.length === 1) {
+        // Prisma rejects a null unique field in `where`, so the filter goes under `AND`.
+        const linkArgs = {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+          },
+          where: {
+            id: unlinkedUsers[0].id,
+            AND: {
+              edupassId: null,
+            },
+          },
+          data: {
+            edupassId: claims['id'],
+            name: claims['name'],
+            email,
+          },
+        } satisfies UserUpdateArgs;
+
+        try {
+          user = await db.user.update(linkArgs);
+        } catch (err) {
+          logger.error({ err, edupassId: claims['id'] }, 'Failed to link the user to Edupass');
+          return redirect(302, '/login?error=oauth2_callback_failed');
+        }
+
+        logger.info(
+          { userId: user.id, edupassId: claims['id'], edupassEmail: claims['iconEmail'] },
+          'Linked a Glow account to Edupass',
+        );
+      }
+    }
+  }
+
   // Edupass is the source of truth, so every sign-in overwrites the name and email. The email's
-  // unique index refuses an email another learner holds, and accounts are never joined.
-  let user: UserGetPayload<typeof userArgs>;
-  try {
-    user = await db.user.upsert(userArgs);
-  } catch (err) {
-    logger.error({ err, edupassId: claims['id'] }, 'Failed to save user');
-    return redirect(302, '/login?error=oauth2_callback_failed');
+  // unique index refuses an email another learner holds.
+  if (user === null) {
+    try {
+      user = await db.user.upsert(userArgs);
+    } catch (err) {
+      logger.error({ err, edupassId: claims['id'] }, 'Failed to save user');
+      return redirect(302, '/login?error=oauth2_callback_failed');
+    }
   }
 
   try {

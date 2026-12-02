@@ -13,8 +13,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 
 import { HOME_PATH } from '$lib/helpers/index.js';
 
-const { mockSignIn, mockUpsert } = vi.hoisted(() => ({
+const { mockSignIn, mockFindUnique, mockFindMany, mockUpdate, mockUpsert } = vi.hoisted(() => ({
   mockSignIn: vi.fn(),
+  mockFindUnique: vi.fn<() => Promise<{ id: string } | null>>(),
+  mockFindMany: vi.fn<(args: { where: unknown }) => Promise<{ id: string }[]>>(),
+  mockUpdate:
+    vi.fn<
+      (args: {
+        where: { id: string };
+        data: { edupassId: string; name: string; email: string };
+      }) => Promise<unknown>
+    >(),
   // Typed with the args the route passes to `db.user.upsert`.
   mockUpsert:
     vi.fn<
@@ -36,6 +45,9 @@ vi.mock('$env/dynamic/public', () => ({ env: {} }));
 vi.mock('$lib/server/db.js', () => ({
   db: {
     user: {
+      findUnique: mockFindUnique,
+      findMany: mockFindMany,
+      update: mockUpdate,
       upsert: mockUpsert,
     },
   },
@@ -132,6 +144,7 @@ function serveTokenError(error: string): void {
 const silentLogger = pino({ level: 'silent' });
 const routeLogger = silentLogger.child<string>({});
 vi.spyOn(silentLogger, 'child').mockReturnValue(routeLogger);
+const logInfo = vi.spyOn(routeLogger, 'info');
 const logWarn = vi.spyOn(routeLogger, 'warn');
 const logError = vi.spyOn(routeLogger, 'error');
 
@@ -233,6 +246,13 @@ beforeEach(async () => {
     }
     return new Response('not found', { status: 404 });
   });
+  mockFindUnique.mockResolvedValue(null);
+  mockFindMany.mockResolvedValue([]);
+  mockUpdate.mockImplementation(async ({ where, data }) => ({
+    id: where.id,
+    email: data.email,
+    name: data.name,
+  }));
   mockUpsert.mockImplementation(async ({ update }) => ({
     id: '7',
     email: update.email,
@@ -409,6 +429,171 @@ describe('GET /auth/edupass/callback', () => {
       );
 
       expect(mockUpsert.mock.lastCall?.[0].update.email).toBe('John.Tan@Example.COM');
+    });
+  });
+
+  describe('linking a unlinked account with the ICON email', () => {
+    test('signs the learner in to the unlinked account', async () => {
+      mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+      const session = buildSession();
+      const state = startSignIn(session);
+      const event = callbackEvent(session, { code: 'auth-code', state });
+
+      await Promise.resolve(GET(event)).catch(() => undefined);
+
+      expect(mockSignIn).toHaveBeenCalledExactlyOnceWith(event, {
+        id: 'unlinked-1',
+        email: 'ces@example.com',
+        name: 'Edupass Learner',
+      });
+    });
+
+    test('saves the Edupass ID, name and chosen email on the unlinked account', async () => {
+      mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockUpdate.mock.lastCall?.[0].data).toEqual({
+        edupassId: EDUPASS_ID,
+        name: 'Edupass Learner',
+        email: 'ces@example.com',
+      });
+    });
+
+    test('links the unlinked account only while it has no Edupass ID', async () => {
+      mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockUpdate.mock.lastCall?.[0].where).toEqual({
+        id: 'unlinked-1',
+        AND: { edupassId: null },
+      });
+    });
+
+    test('finds unlinked accounts by the ICON email in any letter case', async () => {
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockFindMany.mock.lastCall?.[0].where).toEqual({
+        edupassId: null,
+        email: { equals: 'icon@example.com', mode: 'insensitive' },
+      });
+    });
+
+    test('logs the link with the user ID, Edupass ID and ICON email', async () => {
+      mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(logInfo).toHaveBeenCalledWith(
+        { userId: 'unlinked-1', edupassId: EDUPASS_ID, edupassEmail: 'icon@example.com' },
+        'Linked a Glow account to Edupass',
+      );
+    });
+
+    test('skips the unlinked lookup when an account has the Edupass ID', async () => {
+      mockFindUnique.mockResolvedValue({ id: '7' });
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockFindMany).not.toHaveBeenCalled();
+    });
+
+    test('skips the unlinked lookup when the ICON email is empty', async () => {
+      serveIdToken({ claims: { iconEmail: '' } });
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(mockFindMany).not.toHaveBeenCalled();
+    });
+
+    test('logs an error when finding the account by Edupass ID fails', async () => {
+      mockFindUnique.mockRejectedValue(new Error('connection refused'));
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.anything(),
+        'Failed to find the user by Edupass ID',
+      );
+    });
+
+    test('logs an error when finding unlinked accounts by the ICON email fails', async () => {
+      mockFindMany.mockRejectedValue(new Error('connection refused'));
+      const session = buildSession();
+      const state = startSignIn(session);
+
+      await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+        () => undefined,
+      );
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.anything(),
+        'Failed to find unlinked users by ICON email',
+      );
+    });
+
+    describe('when linking fails', () => {
+      test('redirects to the login page with an error', async () => {
+        mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+        mockUpdate.mockRejectedValue(new Error('No record was found for an update.'));
+        const session = buildSession();
+        const state = startSignIn(session);
+
+        const thrown: unknown = await Promise.resolve(
+          GET(callbackEvent(session, { code: 'auth-code', state })),
+        ).catch((err: unknown) => err);
+
+        expect(thrown).toMatchObject({
+          status: 302,
+          location: '/login?error=oauth2_callback_failed',
+        });
+      });
+
+      test('logs an error', async () => {
+        mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }]);
+        mockUpdate.mockRejectedValue(new Error('No record was found for an update.'));
+        const session = buildSession();
+        const state = startSignIn(session);
+
+        await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+          () => undefined,
+        );
+
+        expect(logError).toHaveBeenCalledWith(
+          expect.anything(),
+          'Failed to link the user to Edupass',
+        );
+      });
     });
   });
 
