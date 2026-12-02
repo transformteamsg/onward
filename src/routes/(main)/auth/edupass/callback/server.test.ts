@@ -595,6 +595,54 @@ describe('GET /auth/edupass/callback', () => {
         );
       });
     });
+
+    describe('when the ICON email matches more than one account', () => {
+      test('redirects to the login page with an error', async () => {
+        mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }, { id: 'unlinked-2' }]);
+        const session = buildSession();
+        const state = startSignIn(session);
+
+        const thrown: unknown = await Promise.resolve(
+          GET(callbackEvent(session, { code: 'auth-code', state })),
+        ).catch((err: unknown) => err);
+
+        expect(thrown).toMatchObject({
+          status: 302,
+          location: '/login?error=oauth2_callback_failed',
+        });
+      });
+
+      test('links neither account', async () => {
+        mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }, { id: 'unlinked-2' }]);
+        const session = buildSession();
+        const state = startSignIn(session);
+
+        await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+          () => undefined,
+        );
+
+        expect(mockUpdate).not.toHaveBeenCalled();
+      });
+
+      test('logs an error with the user IDs, Edupass ID and ICON email', async () => {
+        mockFindMany.mockResolvedValue([{ id: 'unlinked-1' }, { id: 'unlinked-2' }]);
+        const session = buildSession();
+        const state = startSignIn(session);
+
+        await Promise.resolve(GET(callbackEvent(session, { code: 'auth-code', state }))).catch(
+          () => undefined,
+        );
+
+        expect(logError).toHaveBeenCalledWith(
+          {
+            userIds: ['unlinked-1', 'unlinked-2'],
+            edupassId: EDUPASS_ID,
+            edupassEmail: 'icon@example.com',
+          },
+          'Rejected sign-in because the ICON email matches more than one Glow account',
+        );
+      });
+    });
   });
 
   describe('when the ID token has no email', () => {

@@ -266,6 +266,18 @@ export const GET: RequestHandler = async (event) => {
         return redirect(302, '/login?error=oauth2_callback_failed');
       }
 
+      if (unlinkedUsers.length > 1) {
+        logger.error(
+          {
+            userIds: unlinkedUsers.map((unlinkedUser) => unlinkedUser.id),
+            edupassId: claims['id'],
+            edupassEmail: claims['iconEmail'],
+          },
+          'Rejected sign-in because the ICON email matches more than one Glow account',
+        );
+        return redirect(302, '/login?error=oauth2_callback_failed');
+      }
+
       if (unlinkedUsers.length === 1) {
         // Prisma rejects a null unique field in `where`, so the filter goes under `AND`.
         const linkArgs = {
