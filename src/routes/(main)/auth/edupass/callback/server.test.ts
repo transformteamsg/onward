@@ -518,7 +518,7 @@ describe('GET /auth/edupass/callback', () => {
       );
 
       expect(logInfo).toHaveBeenCalledWith(
-        { userId: 'unlinked-1', edupassId: EDUPASS_ID, edupassEmail: 'icon@example.com' },
+        { userId: 'unlinked-1', edupassId: EDUPASS_ID, iconEmail: 'icon@example.com' },
         'Linked a Glow account to Edupass',
       );
     });
@@ -652,7 +652,7 @@ describe('GET /auth/edupass/callback', () => {
           {
             userIds: ['unlinked-1', 'unlinked-2'],
             edupassId: EDUPASS_ID,
-            edupassEmail: 'icon@example.com',
+            iconEmail: 'icon@example.com',
           },
           'Failed to sign in because the ICON email matches more than one Glow account',
         );

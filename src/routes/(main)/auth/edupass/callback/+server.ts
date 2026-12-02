@@ -272,7 +272,7 @@ export const GET: RequestHandler = async (event) => {
           {
             userIds: unlinkedUsers.map((unlinkedUser) => unlinkedUser.id),
             edupassId: claims['id'],
-            edupassEmail: claims['iconEmail'],
+            iconEmail: claims['iconEmail'],
           },
           'Failed to sign in because the ICON email matches more than one Glow account',
         );
@@ -308,7 +308,7 @@ export const GET: RequestHandler = async (event) => {
         }
 
         logger.info(
-          { userId: user.id, edupassId: claims['id'], edupassEmail: claims['iconEmail'] },
+          { userId: user.id, edupassId: claims['id'], iconEmail: claims['iconEmail'] },
           'Linked a Glow account to Edupass',
         );
       }
