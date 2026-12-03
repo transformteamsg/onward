@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.19.0 (2026-12-03)
+
+### Features ✨
+
+- feat: link an unmapped learner's account at their first Edupass sign-in ([#727](https://github.com/transformteamsg/onward/pull/727)) ([86d0e02](https://github.com/transformteamsg/onward/commit/86d0e02))
+
 ## 1.18.0 (2026-11-26)
 
 ### Features ✨
